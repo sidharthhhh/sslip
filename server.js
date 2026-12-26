@@ -10,7 +10,7 @@ const server = http.createServer((req, res) => {
 
   if (url.pathname === '/health' && (req.method === 'GET' || req.method === 'HEAD')) {
     const body = JSON.stringify({
-      status: 'ok',
+      status: 'ok! checking again',
       uptime: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
     });
