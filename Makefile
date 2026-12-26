@@ -25,7 +25,7 @@ setup: install pm2 nginx ssl status ## Full EC2 setup: install deps, PM2 + reboo
 install: ## Install Node.js, PM2, Nginx, Certbot, and rsync on Ubuntu
 	@echo "==> Updating apt packages and installing system tools..."
 	$(SUDO) apt-get update -y
-	$(SUDO) apt-get install -y ca-certificates curl gnupg rsync nginx certbot python3-certbot-nginx
+	$(SUDO) DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl gnupg rsync nginx certbot python3-certbot-nginx
 	@if ! command -v node >/dev/null 2>&1; then \
 		echo "==> Installing Node.js $(NODE_MAJOR).x LTS..."; \
 		curl -fsSL https://deb.nodesource.com/setup_$(NODE_MAJOR).x | $(SUDO) -E bash -; \
@@ -109,17 +109,22 @@ ssl: ## Request/configure HTTPS certificate via Let's Encrypt (Certbot)
 			echo "WARN: Certbot failed (ensure TCP ports 80 & 443 are open in EC2 Security Group, or rate limit not hit). App remains available over HTTP."; \
 	fi
 
-deploy: ## Redeploy app (called by GitHub Actions after rsync)
-	@echo "==> Reloading $(APP_NAME)..."
-	@if pm2 describe $(APP_NAME) >/dev/null 2>&1; then \
-		PORT=$(PORT) pm2 reload ecosystem.config.cjs --update-env; \
+deploy: ## Redeploy app (auto-runs full setup on first deploy if node/pm2/nginx missing)
+	@if ! command -v node >/dev/null 2>&1 || ! command -v pm2 >/dev/null 2>&1 || ! command -v nginx >/dev/null 2>&1; then \
+		echo "==> First-time server detected (missing node/pm2/nginx). Running full setup..."; \
+		$(MAKE) setup; \
 	else \
-		PORT=$(PORT) pm2 start ecosystem.config.cjs; \
-	fi
-	pm2 save
-	@if [ ! -f "$(NGINX_ENABLED)" ]; then \
-		$(MAKE) nginx; \
-		$(MAKE) ssl; \
+		echo "==> Reloading $(APP_NAME)..."; \
+		if pm2 describe $(APP_NAME) >/dev/null 2>&1; then \
+			PORT=$(PORT) pm2 reload ecosystem.config.cjs --update-env; \
+		else \
+			PORT=$(PORT) pm2 start ecosystem.config.cjs; \
+		fi; \
+		pm2 save; \
+		if [ ! -f "$(NGINX_ENABLED)" ]; then \
+			$(MAKE) nginx; \
+			$(MAKE) ssl; \
+		fi; \
 	fi
 
 status: ## Show PM2, Nginx, and local health endpoint status
