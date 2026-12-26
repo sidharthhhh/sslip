@@ -19,6 +19,8 @@ const server = http.createServer((req, res) => {
       'Content-Type': 'application/json',
       'Content-Length': Buffer.byteLength(body),
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
     });
 
     if (req.method === 'HEAD') {
@@ -34,6 +36,8 @@ const server = http.createServer((req, res) => {
   res.writeHead(404, {
     'Content-Type': 'application/json',
     'Content-Length': Buffer.byteLength(body),
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
   });
   res.end(body);
 });

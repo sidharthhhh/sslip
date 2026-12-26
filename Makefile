@@ -14,18 +14,18 @@ DOMAIN         ?=
 # Run commands with sudo only when not already root
 SUDO := $(shell [ "$$(id -u)" -ne 0 ] && echo sudo || true)
 
-.PHONY: help setup install pm2 nginx ssl deploy status logs
+.PHONY: help setup install ufw pm2 nginx ssl deploy status logs
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
 
-setup: install pm2 nginx ssl status ## Full EC2 setup: install deps, PM2 + reboot service, Nginx + sslip.io, HTTPS
+setup: install ufw pm2 nginx ssl status ## Full EC2 setup: install deps, UFW, PM2 + reboot service, Nginx + sslip.io, HTTPS
 
-install: ## Install Node.js, PM2, Nginx, Certbot, and rsync on Ubuntu
+install: ## Install Node.js, PM2, Nginx, Certbot, UFW, and rsync on Ubuntu
 	@echo "==> Updating apt packages and installing system tools..."
 	$(SUDO) apt-get update -y
-	$(SUDO) DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl gnupg rsync nginx certbot python3-certbot-nginx
+	$(SUDO) DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl gnupg rsync nginx certbot python3-certbot-nginx ufw
 	@if ! command -v node >/dev/null 2>&1; then \
 		echo "==> Installing Node.js $(NODE_MAJOR).x LTS..."; \
 		curl -fsSL https://deb.nodesource.com/setup_$(NODE_MAJOR).x | $(SUDO) -E bash -; \
@@ -41,6 +41,16 @@ install: ## Install Node.js, PM2, Nginx, Certbot, and rsync on Ubuntu
 	fi
 	$(SUDO) systemctl enable nginx
 	$(SUDO) systemctl start nginx
+
+ufw: ## Configure UFW firewall (allow SSH, HTTP, HTTPS; block port 8080 externally)
+	@echo "==> Configuring UFW firewall..."
+	$(SUDO) ufw default deny incoming
+	$(SUDO) ufw default allow outgoing
+	$(SUDO) ufw allow OpenSSH
+	$(SUDO) ufw allow 80/tcp
+	$(SUDO) ufw allow 443/tcp
+	$(SUDO) ufw --force enable
+	$(SUDO) ufw status verbose
 
 pm2: ## Start/reload app with PM2 and enable auto-restart on reboot
 	@echo "==> Starting $(APP_NAME) with PM2..."
@@ -125,6 +135,10 @@ deploy: ## Redeploy app (auto-runs full setup on first deploy if node/pm2/nginx 
 			$(MAKE) nginx; \
 			$(MAKE) ssl; \
 		fi; \
+		if command -v ufw >/dev/null 2>&1 && ! $(SUDO) ufw status | grep -q "Status: active"; then \
+			$(MAKE) ufw; \
+		fi; \
+		$(MAKE) status; \
 	fi
 
 status: ## Show PM2, Nginx, and local health endpoint status

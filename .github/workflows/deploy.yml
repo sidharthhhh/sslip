@@ -6,19 +6,74 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  deploy:
+  security-check:
     runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Basic syntax check
+        run: node --check server.js
+
+      - name: Check no private keys or .env files are committed
+        run: |
+          if git ls-files | grep -E '\.(pem|key)$|^\.env(\.|$)'; then
+            echo "ERROR: Sensitive file detected in repository!"
+            exit 1
+          fi
+          echo "No private keys or .env files tracked."
+
+      - name: Dependency audit (if dependencies exist)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm audit --omit=dev
+          else
+            echo "No package-lock.json (zero external dependencies) — skipping npm audit."
+          fi
+
+  deploy:
+    needs: security-check
+    runs-on: ubuntu-latest
+    env:
+      EC2_PORT: ${{ secrets.EC2_PORT || '22' }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '/home/ubuntu/app' }}
+      EC2_SG_ID: ${{ secrets.EC2_SG_ID }}
+      AWS_REGION: ${{ secrets.AWS_REGION }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Temporarily whitelist GitHub runner IP in EC2 Security Group
+        id: sg
+        if: ${{ env.EC2_SG_ID != '' && env.AWS_REGION != '' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          RUNNER_IP=$(curl -fsS https://checkip.amazonaws.com)
+          echo "runner_ip=${RUNNER_IP}" >> "$GITHUB_OUTPUT"
+          echo "Authorizing temporary SSH ingress from ${RUNNER_IP}/32 on port ${EC2_PORT}..."
+          aws ec2 authorize-security-group-ingress \
+            --region "$AWS_REGION" \
+            --group-id "$EC2_SG_ID" \
+            --protocol tcp \
+            --port "$EC2_PORT" \
+            --cidr "${RUNNER_IP}/32"
+
       - name: Configure SSH
         env:
           EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
           EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_PORT: ${{ secrets.EC2_PORT || '22' }}
         run: |
           mkdir -p ~/.ssh
           printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/id_rsa
@@ -29,8 +84,6 @@ jobs:
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
-          EC2_PORT: ${{ secrets.EC2_PORT || '22' }}
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '/home/ubuntu/app' }}
         run: |
           ssh -p "$EC2_PORT" "$EC2_USER@$EC2_HOST" "mkdir -p '$DEPLOY_PATH'"
           rsync -avz --delete \
@@ -40,11 +93,37 @@ jobs:
             --exclude='node_modules' \
             ./ "$EC2_USER@$EC2_HOST:$DEPLOY_PATH/"
 
-      - name: Deploy and restart with PM2 + Nginx
+      - name: Deploy and restart with PM2 + Nginx + UFW
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
-          EC2_PORT: ${{ secrets.EC2_PORT || '22' }}
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '/home/ubuntu/app' }}
         run: |
           ssh -p "$EC2_PORT" "$EC2_USER@$EC2_HOST" "cd '$DEPLOY_PATH' && make deploy"
+
+      - name: Verify deployed application health
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          ssh -p "$EC2_PORT" "$EC2_USER@$EC2_HOST" "sleep 2 && curl -fsS http://127.0.0.1:8080/health && echo ''"
+          if [[ "$EC2_HOST" == *.sslip.io ]]; then
+            DOMAIN="$EC2_HOST"
+          else
+            DOMAIN="${EC2_HOST}.sslip.io"
+          fi
+          echo "Checking public endpoint for ${DOMAIN}..."
+          curl -fsSk "https://${DOMAIN}/health" || curl -fsS "http://${DOMAIN}/health"
+
+      - name: Revoke temporary GitHub runner IP from EC2 Security Group
+        if: ${{ always() && steps.sg.outputs.runner_ip != '' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          echo "Revoking temporary SSH ingress for ${{ steps.sg.outputs.runner_ip }}/32..."
+          aws ec2 revoke-security-group-ingress \
+            --region "$AWS_REGION" \
+            --group-id "$EC2_SG_ID" \
+            --protocol tcp \
+            --port "$EC2_PORT" \
+            --cidr "${{ steps.sg.outputs.runner_ip }}/32" || true
