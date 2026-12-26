@@ -1,0 +1,13 @@
+{
+  "name": "devtrust-health-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zero-dependency Node.js health check API",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
