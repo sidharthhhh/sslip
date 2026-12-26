@@ -46,8 +46,10 @@ flowchart LR
 }
 ```
 
-**Live URL format:**
-- `https://<EC2-PUBLIC-IP>.sslip.io/health` *(or `http://` fallback if Certbot cannot issue a cert yet)*
+**Live Endpoint:**
+- **HTTPS:** [https://3.107.41.38.sslip.io/health](https://3.107.41.38.sslip.io/health)
+
+> **Availability Notice:** This deployment is hosted for evaluation purposes and will be **terminated after Tuesday (December 29, 2026)** to manage AWS EC2 infrastructure costs. After decommissioning, the endpoint above will no longer be reachable; the repository remains fully reproducible via `make setup` or the GitHub Actions pipeline.
 
 **Security headers included on all responses:**
 - `X-Content-Type-Options: nosniff`
